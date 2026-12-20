@@ -15,9 +15,12 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <stddef.h>
+#include <stdint.h>
 #include <kernel/term.h>
 #include <kernel/devcfg.h>
 #include <kernel/sched.h>
+#include <kernel/obj.h>
+#include <kernel/liballoc.h>
 
 // New code should be added here when a new terminal or keyboard driver is added, for now we just use the VGATEXT one.
 
@@ -38,6 +41,9 @@ struct terminal defaultterm = {
 #endif
 
 struct terminal *currentterm = &defaultterm;
+
+struct terminal** termobjs;
+int termobjs_size;
 
 size_t term_write(const char *str, size_t size) {
     #ifdef VGATEXT
@@ -91,4 +97,30 @@ void term_clear(void) {
     terminal_clear();
     return;
     #endif
+}
+
+void term_obj_callback(int index, int write, void* buf, size_t size, uint32_t loc) {
+    if (write) {
+        termobjs[index]->write(buf, size);
+    } else {
+        termobjs[index]->read(buf, size);
+    }
+    
+}
+
+int term_create(char* name, struct terminal* term) {
+    struct terminal* useterm = term;
+    if (!useterm) { useterm = &defaultterm; }
+
+    if (!termobjs) {
+        termobjs = kmalloc(sizeof(struct terminal*) * 32);
+        termobjs_size = 32;
+    }
+    int index = obj_create(0, 0, name, &term_obj_callback);
+    while (index > termobjs_size) {
+        termobjs = krealloc(termobjs, sizeof(struct terminal*) * (termobjs_size + 32));
+        termobjs_size += 32;
+    }
+    termobjs[index] = term;
+    return 0;
 }

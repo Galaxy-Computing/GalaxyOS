@@ -14,6 +14,8 @@ int confapiSetValue(char* name, const void* buf, size_t size) {
 
     // "params" here also has the data after it now
     int rval = psInterfaceSend("sys:conf.set", 0, params, sizeof(size_t) + name_len + size);
+    free(params);
+    
     if (rval < 0) return rval;
 
     int comret = 0;
@@ -31,6 +33,8 @@ int confapiGetValue(char* name, void* buf, size_t size) {
     strncpy(params->name, name, name_len);
 
     int rval = psInterfaceSend("sys:conf.get", 0, params, sizeof(size_t) + name_len);
+    free(params);
+
     if (rval < 0) return rval;
 
     // the config server will send us two packets, first being return value and second being data

@@ -8,10 +8,11 @@
 // short version = major.minor.build-branch
 #define K_OSNAME        "GalaxyOS"
 #define K_RELEASE       "Neptune"
-#define K_VERSION_SHORT "0.1.30-" GIT_BRANCH
+#define K_VERSION_SHORT "0.1.31-" GIT_BRANCH
 #define K_VERSION       K_OSNAME " " K_RELEASE " " K_VERSION_SHORT
 
 #define K_SYSVOLNAME    "local"
+#define K_OBJFSNAME     "*"
 
 extern int kmode; // 0 = interrupts not supported, 1 = interrupts supported
 

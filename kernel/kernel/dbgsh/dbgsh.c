@@ -105,20 +105,20 @@ void dbgsh_main(void) {
             }
         }
         else if (!strcmp(cmd, "lsmount")) {
-            if (vfs_last_blockdevice) {
-                int mounted = 0;
-                for (uint32_t i = 0; i < vfs_last_blockdevice; i++) {
-                    if (vfs_blockdevices[i].mounted) {
-                        printf(vfs_blockdevices[i].name);
-                        printf(" -> ");
-                        printf(vfs_blockdevices[i].mountpoint->name);
-                        printf("\n");
-                        mounted = 1;
-                    }
+            if (vfs_last_mountpoint) {
+                for (uint32_t i = 0; i < vfs_last_mountpoint; i++) {
+                    struct vfs_mount_point* mountpoint = vfs_get_mount_info(i);
+                    if (mountpoint == NULL) continue;
+
+                    printf(mountpoint->name);
+                    printf(" -> ");
+                    printf(mountpoint->fsdriver == NULL ? "unknown" : mountpoint->fsdriver->name);
+                    printf(" (");
+                    printf(mountpoint->blockdevice == NULL ? "no device" : mountpoint->blockdevice->name);
+                    printf(")\n");
                 }
-                if (!mounted) { printf("no mounted devices\n"); }
             } else {
-                printf("no block devices\n");
+                printf("no mounts\n");
             }
         }
         else if (!strcmp(cmd, "mount")) {

@@ -56,10 +56,11 @@ struct vfs_block_device {
 };
 
 typedef uint32_t (*vfs_block)(unsigned char*, const struct vfs_block_device*, const uint8_t, const uint32_t);
-typedef int (*vfs_fs_mount)(struct vfs_block_device*, const bool);
+typedef struct vfs_mount_point *(*vfs_fs_mount)(struct vfs_block_device*, const bool);
 typedef ssize_t (*vfs_fs_accessfile)(struct vfs_block_device*, const bool, struct vfs_file*, unsigned char*, const size_t, const size_t);
 typedef struct vfs_file *(*vfs_fs_createfile)(struct vfs_mount_point*, const char*);
 typedef struct vfs_directory *(*vfs_fs_createdirectory)(struct vfs_mount_point*, const char*);
+typedef void (*vfs_fs_closefile)(struct vfs_file*);
 typedef int (*vfs_fs_isvalid)(struct vfs_block_device*);
 
 struct vfs_fs_driver {
@@ -67,6 +68,7 @@ struct vfs_fs_driver {
     vfs_fs_accessfile accessfile;
     vfs_fs_createfile createfile;
     vfs_fs_createdirectory createdirectory;
+    vfs_fs_closefile closefile;
     vfs_fs_isvalid isvalid;
     char* name;
 };
@@ -107,8 +109,13 @@ struct vfs_file_open {
 
 extern struct vfs_block_device *vfs_blockdevices;
 extern uint32_t vfs_last_blockdevice;
+extern struct vfs_mount_point **vfs_mountpoints;
+extern uint32_t vfs_last_mountpoint;
 
 void vfs_init(void);
+struct vfs_mount_point *vfs_find_mount_point_by_path(const char* path);
+struct vfs_mount_point *vfs_find_mount_point_by_name(const char* name);
+struct vfs_mount_point *vfs_register_mount_point(struct vfs_mount_point* mountpoint);
 struct vfs_block_device *vfs_find_block_device_by_path(const char* path);
 struct vfs_block_device *vfs_find_block_device_by_name(const char* name);
 struct vfs_block_device *vfs_get_block_device(uint32_t id);
@@ -126,6 +133,7 @@ uint32_t vfs_register_blockdevice(struct vfs_block_device *newblockdevice);
 uint32_t vfs_register_fsdriver(struct vfs_fs_driver *fsdriver);
 struct vfs_fs_driver *vfs_detect_fs(struct vfs_block_device *blockdevice);
 struct vfs_mount_point *vfs_mount(struct vfs_block_device *blockdevice, const struct vfs_fs_driver *fsdriver, const bool rw, const char* name);
+struct vfs_mount_point *vfs_mount_nodev(const struct vfs_fs_driver *fsdriver, const bool rw, const char* name);
 struct vfs_mount_point *vfs_mount_by_id(uint32_t blockdevice, const struct vfs_fs_driver *fsdriver, const bool rw, const char* name);
 
 uint32_t vfs_read_blocks(unsigned char *dest, const struct vfs_block_device* blockdevice, const uint32_t blocks, const uint32_t index);

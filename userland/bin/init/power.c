@@ -29,7 +29,7 @@ int reboot(int sender) {
         }
     }
 
-    while (psCount() != 3) {} // wait for everything to be properly cleaned up
+    while (psCount() != 3) { psYield(); } // wait for everything to be properly cleaned up
 
     return sysSetPowerState(sysPS_REBOOT);
 }

@@ -17,6 +17,7 @@
 #include <kernel/devcfg.h>
 #include <kernel/liballoc.h>
 #include <kernel/klog.h>
+#include <kernel/term.h>
 
 void devinit(void) {
     // Add any kernel device (that is not a terminal) that may need to be initialized here.
@@ -47,6 +48,8 @@ void devinit(void) {
     #ifdef ISO9660
     iso9660_init();
     #endif
+
+    term_create("vgatty", NULL);
 
     log_ok("Device initialization complete.");
 }

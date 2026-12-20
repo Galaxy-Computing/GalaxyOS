@@ -30,6 +30,7 @@ void getthread(void) {
         if (index == SIZE_MAX) {
             ret = -ENOENT;
             psInterfaceSend("sys:conf.get", sender, &ret, sizeof(int));
+            continue;
         }
 
         const void *value = gcf_get_entry_data(gcfdata, sizegcf, index);

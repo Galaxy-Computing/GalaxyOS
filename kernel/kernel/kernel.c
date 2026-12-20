@@ -37,6 +37,7 @@
 #include <kernel/atapi.h>
 #include <kernel/syscall.h>
 #include <kernel/interface.h>
+#include <kernel/obj.h>
 #include <string.h>
 
 int kmode = 0;
@@ -156,6 +157,7 @@ uint32_t kernel_main(multiboot_info_t* mbd, unsigned int magic, unsigned int pag
 
     // mount the system volume
     kernel_mount_system_volume(cmdline);
+    objfs_create(K_OBJFSNAME);
 
     sched_init();
     sched_create_thread(sched_create_process(0, "glxykrnl.elf"), 0, (uint32_t)&kernel_loop);

@@ -24,7 +24,7 @@
 #include <string.h>
 #include <ctype.h>
 
-int vfat_attempt_mount(struct vfs_block_device* blockdevice, const bool rw);
+struct vfs_mount_point *vfat_attempt_mount(struct vfs_block_device* blockdevice, const bool rw);
 int vfat_isvalid(struct vfs_block_device *blockdevice);
 ssize_t vfat_accessfile(struct vfs_block_device* blockdevice, const bool write, struct vfs_file *descriptor, unsigned char* buffer, const size_t len, const size_t loc);
 
@@ -534,7 +534,7 @@ int vfat_read_root_sector(struct vfs_mount_point* mount, struct vfs_directory* d
     return 0;
 }
 
-int vfat_attempt_mount(struct vfs_block_device* blockdevice, const bool rw) {
+struct vfs_mount_point *vfat_attempt_mount(struct vfs_block_device* blockdevice, const bool rw) {
     unsigned char buf[blockdevice->blocksize];
     struct vfs_mount_point *mountpoint = (struct vfs_mount_point*)kmalloc(sizeof(struct vfs_mount_point));
     struct fat_info* fatinfopointer;
@@ -550,7 +550,8 @@ int vfat_attempt_mount(struct vfs_block_device* blockdevice, const bool rw) {
         if (vfat_create_fatinfo(fatinfopointer)) {
             kfree(fatinfopointer->fatbs);
             kfree(mountpoint->extra);
-            return 3;
+            kfree(mountpoint);
+            return NULL;
         }
         // load the FAT into memory
         uint32_t fat_block_count = vfat_sectors_to_blocks(fatinfopointer->fat_size, mountpoint);
@@ -582,12 +583,11 @@ int vfat_attempt_mount(struct vfs_block_device* blockdevice, const bool rw) {
         }
 
         blockdevice->mountpoint = mountpoint;
-        
-        return 0;
+        return mountpoint;
     } else {
-        return 2;
+        kfree(mountpoint);
+        return NULL;
     }
-    return 1;
 }
 
 int vfat_isvalid(struct vfs_block_device *blockdevice) {

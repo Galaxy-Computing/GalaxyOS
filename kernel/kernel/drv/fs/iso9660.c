@@ -24,7 +24,7 @@
 #include <string.h>
 #include <ctype.h>
 
-int iso9660_attempt_mount(struct vfs_block_device* blockdevice, const bool rw);
+struct vfs_mount_point *iso9660_attempt_mount(struct vfs_block_device* blockdevice, const bool rw);
 FILE* iso9660_getfile(struct vfs_mount_point* mountpoint, const bool write, struct vfs_file* file);
 ssize_t iso9660_accessfile(struct vfs_block_device* blockdevice, const bool write, struct vfs_file *descriptor, unsigned char* buffer, const size_t len, const size_t loc);
 struct vfs_file *iso9660_createfile(struct vfs_mount_point* mountpoint, const char* path);
@@ -213,17 +213,26 @@ void iso9660_append_files(struct vfs_directory* dir, struct vfs_block_device* bl
     kfree(direntry);
 }
 
-int iso9660_attempt_mount(struct vfs_block_device* blockdevice, const bool rw) {
-    if (rw) return 3;
+struct vfs_mount_point *iso9660_attempt_mount(struct vfs_block_device* blockdevice, const bool rw) {
+    if (rw) return NULL;
 
     struct iso9660_primary_volume_descriptor *pvd = (struct iso9660_primary_volume_descriptor*)kmalloc(blockdevice->blocksize);
-    if (!vfs_read_blocks((unsigned char*)pvd, blockdevice, 1, 16)) return 1;
-    if (pvd->type != 1) return 2; // why is the PVD not here
+    if (!vfs_read_blocks((unsigned char*)pvd, blockdevice, 1, 16)) {
+        kfree(pvd);
+        return NULL;
+    }
+    if (pvd->type != 1) {
+        kfree(pvd);
+        return NULL; // why is the PVD not here
+    }
 
     char identifier[6];
     strncpy(identifier, pvd->identifier, 5);
     identifier[5] = 0;
-    if (strcmp(identifier, "CD001")) return 2; // this is not an ISO9660 filesystem
+    if (strcmp(identifier, "CD001")) {
+        kfree(pvd);
+        return NULL; // this is not an ISO9660 filesystem
+    }
 
     struct vfs_mount_point *mountpoint = (struct vfs_mount_point*)kmalloc(sizeof(struct vfs_mount_point));
     mountpoint->fsdriver = &iso9660_vfsdrvinfo;
@@ -233,7 +242,12 @@ int iso9660_attempt_mount(struct vfs_block_device* blockdevice, const bool rw) {
 
     unsigned char *pathtable = (unsigned char*)kmalloc(round_up_integer(pvd->path_table_size, blockdevice->blocksize));
     uint32_t pathtable_blocks = (uint32_t)round_up_integer(pvd->path_table_size, blockdevice->blocksize) / blockdevice->blocksize;
-    if (!vfs_read_blocks(pathtable, blockdevice, pathtable_blocks, pvd->path_table_loc)) return 1;
+    if (!vfs_read_blocks(pathtable, blockdevice, pathtable_blocks, pvd->path_table_loc)) {
+        kfree(pathtable);
+        kfree(mountpoint);
+        kfree(pvd);
+        return NULL;
+    }
 
     // save the two pointers to the cached information
     struct iso9660_fs_info *fsinfo = (struct iso9660_fs_info*)kmalloc(sizeof(struct iso9660_fs_info));
@@ -324,7 +338,7 @@ int iso9660_attempt_mount(struct vfs_block_device* blockdevice, const bool rw) {
     }
 
     // fs should be fully set up now
-    return 0;
+    return mountpoint;
 }
 
 ssize_t iso9660_accessfile(struct vfs_block_device* blockdevice, const bool write, struct vfs_file *descriptor, unsigned char* buffer, const size_t len, const size_t loc) {

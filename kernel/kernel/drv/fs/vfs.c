@@ -20,6 +20,7 @@
 #include <kernel/vfs.h>
 #include <kernel/liballoc.h>
 #include <kernel/sched.h>
+#include <kernel/obj.h>
 #include <string.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -27,6 +28,7 @@
 #include <errno.h>
 
 #define DEFAULT_BLOCKDEVICES_SIZE 512
+#define DEFAULT_MOUNTPOINTS_SIZE 32
 
 static int vfs_fd_is_open(int fd) {
     return fd >= 0 && fd < currentps->openfiles_loc;
@@ -36,46 +38,85 @@ struct vfs_block_device *vfs_blockdevices;
 uint32_t vfs_last_blockdevice;
 uint32_t blockdevices_size;
 
+struct vfs_mount_point **vfs_mountpoints;
+uint32_t vfs_last_mountpoint;
+static uint32_t mountpoints_size;
+
 struct vfs_fs_driver **vfs_fsdrivers;
 uint32_t vfs_fsdrivers_loc;
 uint32_t vfs_fsdrivers_size;
 
-struct vfs_block_device *vfs_find_block_device_by_path(const char* path) {
-    if (path == NULL) return NULL;
+static int vfs_path_volume(const char* path, char* volume, size_t size) {
+    if (path == NULL || size == 0) return 0;
 
-    char buf[17];
-    size_t i = 0;
-    for (; i < sizeof(buf); i++) {
+    for (size_t i = 0; i < size; i++) {
         char c = path[i];
-        if (c == '\0') return NULL; // no volume separator
-        if (c == ':') break;        // paths look like volume:folder/file
-        buf[i] = c;
+        if (c == '\0') return 0; // no volume separator
+        if (c == ':') {
+            volume[i] = '\0';
+            return 1;
+        }
+        volume[i] = c;
     }
-    if (i >= sizeof(buf) || path[i] != ':') {
-        return NULL; // this is an invalid path
-    }
-    buf[i] = '\0';
+    return 0; // volume name is too long
+}
 
-    for (uint32_t i = 0; i < vfs_last_blockdevice; i++) {
-        if (vfs_blockdevices[i].mounted) {
-            if (!strcmp(vfs_blockdevices[i].mountpoint->name, buf)) {
-                return &vfs_blockdevices[i];
-            }
+struct vfs_mount_point *vfs_find_mount_point_by_name(const char* name) {
+    if (name == NULL) return NULL;
+
+    for (uint32_t i = 0; i < vfs_last_mountpoint; i++) {
+        struct vfs_mount_point* mountpoint = vfs_mountpoints[i];
+        if (mountpoint != NULL && !strcmp(mountpoint->name, name)) {
+            return mountpoint;
         }
     }
-    return NULL; // the referenced volume doesn't exist
+    return NULL;
+}
+
+struct vfs_mount_point *vfs_find_mount_point_by_path(const char* path) {
+    char volume[17];
+    if (!vfs_path_volume(path, volume, sizeof(volume))) return NULL;
+    return vfs_find_mount_point_by_name(volume);
+}
+
+struct vfs_mount_point *vfs_register_mount_point(struct vfs_mount_point* mountpoint) {
+    if (mountpoint == NULL) return NULL;
+
+    uint32_t id = __sync_fetch_and_add(&vfs_last_mountpoint, 1);
+    if (id >= mountpoints_size) {
+        uint32_t new_size = mountpoints_size + DEFAULT_MOUNTPOINTS_SIZE;
+        struct vfs_mount_point **grown = krealloc(vfs_mountpoints, sizeof(struct vfs_mount_point*) * new_size);
+        if (grown == NULL) {
+            __sync_sub_and_fetch(&vfs_last_mountpoint, 1);
+            return NULL;
+        }
+        vfs_mountpoints = grown;
+        mountpoints_size = new_size;
+    }
+    vfs_mountpoints[id] = mountpoint;
+    return mountpoint;
+}
+
+struct vfs_mount_point *vfs_get_mount_info(uint32_t mountid) {
+    if (mountid >= vfs_last_mountpoint) return NULL;
+    return vfs_mountpoints[mountid];
+}
+
+struct vfs_block_device *vfs_find_block_device_by_path(const char* path) {
+    struct vfs_mount_point *mountpoint = vfs_find_mount_point_by_path(path);
+    if (mountpoint == NULL) return NULL;
+    return mountpoint->blockdevice;
 }
 
 struct vfs_block_device *vfs_get_block_device(uint32_t id) {
-    if ((vfs_last_blockdevice - 1) > id) {
-        return NULL; // this block device doesn't exist
-    }
+    if (id >= vfs_last_blockdevice) return NULL; // this block device doesn't exist
     return &vfs_blockdevices[id];
 }
 
 struct vfs_block_device *vfs_find_block_device_by_name(const char* name) {
+    if (name == NULL) return NULL;
     for (uint32_t i = 0; i < vfs_last_blockdevice; i++) {
-        if (!strcmp(vfs_blockdevices[i].name, name)) {
+        if (vfs_blockdevices[i].name != NULL && !strcmp(vfs_blockdevices[i].name, name)) {
             return &vfs_blockdevices[i];
         }
     }
@@ -111,27 +152,52 @@ uint32_t vfs_register_blockdevice(struct vfs_block_device *newblockdevice) {
 
     memcpy(&vfs_blockdevices[vfs_last_blockdevice-1], newblockdevice, sizeof(struct vfs_block_device));
     vfs_blockdevices[vfs_last_blockdevice-1].id = vfs_last_blockdevice;
+    
+    obj_bmap(obj_create(0, 0, vfs_blockdevices[vfs_last_blockdevice-1].name, NULL), vfs_blockdevices[vfs_last_blockdevice-1].name);
     return vfs_last_blockdevice-1;
 }
 
 struct vfs_mount_point *vfs_mount_direct(struct vfs_block_device *blockdevice, const struct vfs_mount_point *mp) {
-    blockdevice->mountpoint = (struct vfs_mount_point*)kmalloc(sizeof(struct vfs_mount_point));
-    memcpy(blockdevice->mountpoint, mp, sizeof(struct vfs_mount_point));
+    if (mp == NULL) return NULL;
 
-    return blockdevice->mountpoint;
+    struct vfs_mount_point *mountpoint = (struct vfs_mount_point*)kmalloc(sizeof(struct vfs_mount_point));
+    if (mountpoint == NULL) return NULL;
+    memcpy(mountpoint, mp, sizeof(struct vfs_mount_point));
+    mountpoint->blockdevice = blockdevice;
+
+    if (blockdevice != NULL) {
+        blockdevice->mountpoint = mountpoint;
+        blockdevice->mounted = 1;
+    }
+    return vfs_register_mount_point(mountpoint);
 }
 
 struct vfs_mount_point *vfs_mount(struct vfs_block_device *blockdevice, const struct vfs_fs_driver *fsdriver, const bool rw, const char* name) {
-    if (!fsdriver->mount(blockdevice, rw)) {
+    if (fsdriver == NULL || fsdriver->mount == NULL || name == NULL) return NULL;
+
+    struct vfs_mount_point *mountpoint = fsdriver->mount(blockdevice, rw);
+    if (mountpoint == NULL) return NULL;
+
+    mountpoint->blockdevice = blockdevice;
+    mountpoint->fsdriver = (struct vfs_fs_driver*)fsdriver;
+    strncpy(mountpoint->name, name, 16);
+    mountpoint->name[16] = '\0';
+
+    if (blockdevice != NULL) {
+        blockdevice->mountpoint = mountpoint;
         blockdevice->mounted = 1;
-        strncpy(blockdevice->mountpoint->name, name, 16);
-        blockdevice->mountpoint->name[16] = 0;
-        return blockdevice->mountpoint;
-    } else { return NULL; }
+    }
+    return vfs_register_mount_point(mountpoint);
+}
+
+struct vfs_mount_point *vfs_mount_nodev(const struct vfs_fs_driver *fsdriver, const bool rw, const char* name) {
+    return vfs_mount(NULL, fsdriver, rw, name);
 }
 
 struct vfs_mount_point *vfs_mount_by_id(uint32_t blockdevice, const struct vfs_fs_driver *fsdriver, const bool rw, const char* name) {
-    return vfs_mount(&vfs_blockdevices[blockdevice], fsdriver, rw, name);
+    struct vfs_block_device *device = vfs_get_block_device(blockdevice);
+    if (device == NULL) return NULL;
+    return vfs_mount(device, fsdriver, rw, name);
 }
 
 struct vfs_fs_driver *vfs_detect_fs(struct vfs_block_device *blockdevice) {
@@ -196,8 +262,8 @@ struct vfs_file *vfs_find_file(const char *path) {
 }
 
 struct vfs_directory *vfs_find_directory(const char *path) {
-    struct vfs_block_device *bd = vfs_find_block_device_by_path(path);
-    if (bd == NULL) return NULL;
+    struct vfs_mount_point *mountpoint = vfs_find_mount_point_by_path(path);
+    if (mountpoint == NULL || mountpoint->root == NULL) return NULL;
 
     char *pathdup = strdup(path);
 
@@ -205,7 +271,7 @@ struct vfs_directory *vfs_find_directory(const char *path) {
     strtok_r(pathdup, ":", &strptr); // this is just to get rid of the volume identifier
 
     char *entry = strtok_r(NULL, "/", &strptr);
-    struct vfs_directory *searchdir = bd->mountpoint->root;
+    struct vfs_directory *searchdir = mountpoint->root;
     int set = 0;
 
     while (entry != NULL) {
@@ -300,26 +366,20 @@ char *vfs_file_name(int fd) {
 }
 
 struct vfs_file *vfs_create_file(const char *path) {
-    struct vfs_block_device *bd = vfs_find_block_device_by_path(path);
-    if (bd == NULL) return NULL;
-    struct vfs_mount_point *fmount = bd->mountpoint;
-    if (fmount == NULL) return NULL;
-    return fmount->fsdriver->createfile(fmount, path);
+    struct vfs_mount_point *mountpoint = vfs_find_mount_point_by_path(path);
+    if (mountpoint == NULL || mountpoint->fsdriver == NULL || mountpoint->fsdriver->createfile == NULL) return NULL;
+    return mountpoint->fsdriver->createfile(mountpoint, path);
 }
 
 struct vfs_directory *vfs_create_directory(const char *path) {
-    struct vfs_block_device *bd = vfs_find_block_device_by_path(path);
-    if (bd == NULL) return NULL;
-    struct vfs_mount_point *fmount = bd->mountpoint;
-    if (fmount == NULL) return NULL;
-    return fmount->fsdriver->createdirectory(fmount, path);
+    struct vfs_mount_point *mountpoint = vfs_find_mount_point_by_path(path);
+    if (mountpoint == NULL || mountpoint->fsdriver == NULL || mountpoint->fsdriver->createdirectory == NULL) return NULL;
+    return mountpoint->fsdriver->createdirectory(mountpoint, path);
 }
 
 int vfs_open(const char *path, int flags, ...) {
-    struct vfs_block_device *bd = vfs_find_block_device_by_path(path);
-    if (bd == NULL) return -ENOENT;
-    struct vfs_mount_point *fmount = bd->mountpoint;
-    if (fmount == NULL) return -ENOENT;
+    struct vfs_mount_point *mountpoint = vfs_find_mount_point_by_path(path);
+    if (mountpoint == NULL) return -ENOENT;
 
     struct vfs_file *vfsfile = vfs_find_file(path);
     if (vfsfile == NULL) return -ENOENT;
@@ -352,8 +412,12 @@ int vfs_close(int fd) {
     if (!vfs_fd_is_open(fd)) return -EBADF;
     if (currentps->openfiles[fd] == NULL) return -EBADF;
 
-    currentps->openfiles[fd]->file->open--;
-    kfree(currentps->openfiles[fd]);
+    struct vfs_file_open* openfile = currentps->openfiles[fd];
+    openfile->file->open--;
+    if (openfile->fsdriver != NULL && openfile->fsdriver->closefile != NULL) {
+        openfile->fsdriver->closefile(openfile->file);
+    }
+    kfree(openfile);
     currentps->openfiles[fd] = NULL;
     return 0;
 }
@@ -408,9 +472,12 @@ int vfs_fstat(int fd, struct stat *statbuf) {
     if (currentps->openfiles[fd] == NULL) return -EBADF;
 
     // todo: implement the rest of the struct
+    struct vfs_block_device *blockdevice = currentps->openfiles[fd]->file->volume->blockdevice;
+    uint32_t blocksize = blockdevice == NULL ? 1 : blockdevice->blocksize;
     statbuf->st_size = currentps->openfiles[fd]->file->size;
-    statbuf->st_blksize = currentps->openfiles[fd]->file->volume->blockdevice->blocksize;
-    statbuf->st_blocks = (currentps->openfiles[fd]->file->size / currentps->openfiles[fd]->file->volume->blockdevice->blocksize) + 1;
+    statbuf->st_blksize = blocksize;
+    statbuf->st_blocks = statbuf->st_size / blocksize;
+    if (blockdevice != NULL || statbuf->st_size % blocksize) statbuf->st_blocks++;
     return 0;
 }
 
@@ -424,6 +491,10 @@ void vfs_init(void) {
     vfs_blockdevices = (struct vfs_block_device*)kmalloc(sizeof(struct vfs_block_device) * DEFAULT_BLOCKDEVICES_SIZE);
     blockdevices_size = DEFAULT_BLOCKDEVICES_SIZE;
     vfs_last_blockdevice = 0;
+
+    vfs_mountpoints = (struct vfs_mount_point**)kmalloc(sizeof(struct vfs_mount_point*) * DEFAULT_MOUNTPOINTS_SIZE);
+    mountpoints_size = DEFAULT_MOUNTPOINTS_SIZE;
+    vfs_last_mountpoint = 0;
 
     vfs_fsdrivers = (struct vfs_fs_driver**)kmalloc(sizeof(struct vfs_fsdriver*) * 32);
     vfs_fsdrivers_size = 32;
