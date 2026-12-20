@@ -72,6 +72,10 @@ struct process {
     int                  openfiles_size;
 
     struct terminal *terminal;
+
+    uint32_t cpu_ticks_total;
+    uint32_t cpu_window_ticks;
+    uint32_t cpu_usage_permille;
 };
 
 struct thread {
@@ -88,6 +92,10 @@ struct thread {
     uint8_t   state;
 
     struct interface* wait_msg;
+
+    uint32_t run_start_tick;
+    uint32_t cpu_ticks_total;
+    uint32_t cpu_window_ticks;
 } __attribute__((packed)); // this is because this will be accessed from asm
 
 int sched_create_thread(int ownerpid, uint8_t noqueue, uint32_t entrypoint);
@@ -107,6 +115,8 @@ int sched_kill_process(int pid);
 void sched_reap_process(int pid);
 uintptr_t sched_setbrk(void* addr);
 void sched_user_fault(int eno, uint32_t errorcode);
+uint32_t sched_get_cpu_usage(int pid);
+uint32_t sched_get_system_cpu_usage(void);
 
 extern int currenttid;
 extern struct process *currentps;

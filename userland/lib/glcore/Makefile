@@ -26,6 +26,7 @@ ps/env.o \
 ps/intface.o \
 ps/thread.o \
 ps/info.o \
+ps/usage.o \
 fs/size.o \
 fs/list.o \
 fs/read.o \

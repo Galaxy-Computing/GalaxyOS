@@ -33,6 +33,9 @@ int psCount(void);
 int psList(int* list, size_t size);
 int psKill(int pid);
 
+// pass -1 to get system CPU usage
+int psCPUUsage(int pid);
+
 // TODO: implement
 // these are here to define what will be implemented later
 int psExecS(const char* path, const char* args);

@@ -25,6 +25,7 @@
 #include <kernel/term.h>
 #include <kernel/irq.h>
 #include <kernel/interface.h>
+#include <kernel/timer.h>
 #include <sys/types.h>
 #include <stdint.h>
 #include <string.h>
@@ -62,6 +63,60 @@ struct process *currentps = NULL;
 
 int idletid;
 
+static uint32_t cpu_window_start;
+static uint32_t cpu_system_usage_permille;
+
+static void sched_cpu_account(uint32_t now) {
+    if (currenttid < 0 || threads[currenttid] == NULL) return;
+
+    struct thread *t = threads[currenttid];
+    uint32_t delta = now - t->run_start_tick;
+    if (delta == 0) return;
+
+    t->cpu_ticks_total += delta;
+    t->cpu_window_ticks += delta;
+
+    struct process *p = processes[t->pid];
+    if (p != NULL) {
+        p->cpu_ticks_total += delta;
+        p->cpu_window_ticks += delta;
+    }
+}
+
+static void sched_cpu_roll_window(uint32_t now) {
+    uint32_t window = timer_hz();
+    uint32_t elapsed = now - cpu_window_start;
+    if (window == 0 || elapsed < window) return;
+
+    uint32_t idle_ticks = 0;
+    for (int i = 0; i < last_pid; i++) {
+        struct process *p = processes[i];
+        if (p == NULL) continue;
+        p->cpu_usage_permille = (uint32_t)(((uint64_t)p->cpu_window_ticks * 1000) / elapsed);
+        p->cpu_window_ticks = 0;
+    }
+    if (idletid >= 0 && idletid < last_tid && threads[idletid] != NULL) {
+        idle_ticks = threads[idletid]->cpu_window_ticks;
+    }
+    uint32_t idle_permille = (uint32_t)(((uint64_t)idle_ticks * 1000) / elapsed);
+    cpu_system_usage_permille = idle_permille >= 1000 ? 0 : 1000 - idle_permille;
+    for (int i = 0; i < last_tid; i++) {
+        struct thread *t = threads[i];
+        if (t == NULL) continue;
+        t->cpu_window_ticks = 0;
+    }
+    cpu_window_start = now;
+}
+
+uint32_t sched_get_cpu_usage(int pid) {
+    if (pid < 0 || pid >= last_pid || processes[pid] == NULL) return 0;
+    return processes[pid]->cpu_usage_permille;
+}
+
+uint32_t sched_get_system_cpu_usage(void) {
+    return cpu_system_usage_permille;
+}
+
 uint32_t get_eflags(void) {
     uint32_t flags;
     asm volatile (
@@ -93,6 +148,9 @@ int sched_create_thread(int ownerpid, uint8_t noqueue, uint32_t entrypoint) {
     // scheduler reads these for waiting threads
     threads[last_tid]->wait = 0;
     threads[last_tid]->wait_msg = NULL;
+    threads[last_tid]->run_start_tick = (uint32_t)timer_ticks();
+    threads[last_tid]->cpu_ticks_total = 0;
+    threads[last_tid]->cpu_window_ticks = 0;
     
     // create the stack
     threads[last_tid]->esp_k = (uint32_t*)((uint32_t)kmalloc(THREAD_STACK_SIZE)+THREAD_STACK_SIZE); // this is for context switches and kernel level threads
@@ -266,6 +324,10 @@ int sched_create_process(uint8_t privilege, const char* name) {
 
     processes[last_pid]->exitcode = 0;
     processes[last_pid]->terminal = &defaultterm;
+
+    processes[last_pid]->cpu_ticks_total = 0;
+    processes[last_pid]->cpu_window_ticks = 0;
+    processes[last_pid]->cpu_usage_permille = 0;
 
     // copy the kernel directory entries into the process page directory
     unsigned long *pd = (unsigned long *)PAGE_DIRECTORY_ADDR;
@@ -688,10 +750,22 @@ void sched_pick_next(void) {
 }
 
 struct thread *sched_loop(void) {
+    kmode = 0;
+    uint32_t now = (uint32_t)timer_ticks();
+    if (timer_hz() != 0) {
+        sched_cpu_account(now);
+        sched_cpu_roll_window(now);
+    }
+
     sched_pick_next();
+
+    if (currenttid != -1 && threads[currenttid] != NULL) {
+        threads[currenttid]->run_start_tick = now;
+    }
     if (currenttid == -1) {
         panic("sched_pick_next returned -1");
     }
+    kmode = 1;
     return threads[currenttid];
 }
 
@@ -737,6 +811,9 @@ void sched_init(void) {
     last_tid = 0;
 
     currenttid = -1;
+    idletid = -1;
+    cpu_window_start = (uint32_t)timer_ticks();
+    cpu_system_usage_permille = 0;
 
     sched_create_process_idle();
 }

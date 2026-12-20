@@ -32,6 +32,7 @@
 #define SYSCALL_PSLIST   29
 #define SYSCALL_TEXIT    30
 #define SYSCALL_UPANIC   31
+#define SYSCALL_CPUUSAGE 32
 
 void syscall_init(void);
 

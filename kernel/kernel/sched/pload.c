@@ -128,8 +128,6 @@ int pload_create_process_file(const char* path, char** args, int nodup) {
 }
 
 int pload_load_process(int pid, int tid) {
-    asm("cli");
-    kmode = 0;
     processes[pid]->state = PROCESS_STATE_LOADING; // prevent the scheduler from calling us again
     // we need cr3 set to the process's page directory
     uintptr_t oldcr3;
@@ -186,7 +184,5 @@ int pload_load_process(int pid, int tid) {
     *threads[tid]->entrypoint = header->e_entry;
     threads[tid]->state = THREAD_STATE_RUNNING;
     set_cr3(oldcr3);
-    kmode = 1;
-    asm("sti");
     return 0;
 }

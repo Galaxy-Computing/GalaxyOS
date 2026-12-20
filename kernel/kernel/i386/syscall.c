@@ -643,9 +643,17 @@ int syscall_upanic(unsigned int args[]) {
     panic(text);
 }
 
+int syscall_cpuusage(unsigned int args[]) {
+    if ((int)args[0] == -1) {
+        return (int)sched_get_system_cpu_usage();
+    } else {
+        return (int)sched_get_cpu_usage((int)args[0]);
+    }
+}
+
 void syscall_handler(struct regs *r) {
     kmode = 0;
-    if ((r->eax < 32) && (r->eax != 0)) { // change that number when adding a new syscall
+    if ((r->eax < 33) && (r->eax != 0)) { // change that number when adding a new syscall
         unsigned int args[] = {r->ecx, r->edx, r->ebx, r->esi, r->edi, r->ebp, (unsigned int)r};
         r->eax = syscalltable[r->eax](args);
     } else {
@@ -688,5 +696,6 @@ void syscall_init(void) {
     syscalltable[29] = &syscall_pslist;
     syscalltable[30] = &syscall_texit;
     syscalltable[31] = &syscall_upanic;
+    syscalltable[32] = &syscall_cpuusage;
 }
 

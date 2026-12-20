@@ -59,9 +59,13 @@ void dbgsh_main(void) {
             printf("clear     - clear screen\n");
         }
         else if (!strcmp(cmd, "ps")) {
-            printf("id pl name\n");
+            uint32_t total = sched_get_system_cpu_usage();
+            printf("cpu: %u.%u%%\n", total / 10, total % 10);
+            printf("id pl cpu name\n");
             for (int i = 0; i < last_pid; i++) {
-                printf("%i %i %s\n", i, processes[i]->privilege_level, processes[i]->name);
+                if (processes[i] == NULL) continue;
+                uint32_t cpu = sched_get_cpu_usage(i);
+                printf("%i %i %u.%u%% %s\n", i, processes[i]->privilege_level, cpu / 10, cpu % 10, processes[i]->name);
             }
         }
         else if (!strcmp(cmd, "memk")) {

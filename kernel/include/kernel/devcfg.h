@@ -19,6 +19,9 @@
 // TTY drivers
 #define VGATEXT 6 // VGA text terminal
 
+// Timers
+#define PIT     10 // PIT timer
+
 // Don't modify anything past this line if you are just changing configuration.
 
 #ifdef VGATEXT
@@ -55,6 +58,10 @@
 
 #ifdef ISO9660
 #include <kernel/iso9660.h>
+#endif
+
+#ifdef PIT
+#include <kernel/pit.h>
 #endif
 
 void devinit(void);
